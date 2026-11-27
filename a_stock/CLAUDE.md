@@ -6,6 +6,8 @@
 - **交易接口**：待定（MiniQMT/XtQuant 或 XTP）
 - **回测**：自实现 pandas/numpy 回测（vectorbt 因 LLVM 依赖冲突未装成，实际全部脚本走此方案）→ Qlib（因子积累后迁移）；期货用 vnpy 自带回测
 - **部署**：本地 Mac 开发，实盘考虑云服务器（Linux 优先）
+- **运行环境**：脚本一律用项目根目录 `venv/bin/python`（唯一同时装有 tushare+akshare）；`.venv` 缺 akshare，系统 python 缺 tushare
+- **数据刷新**：回测脚本只读本地缓存，不会自动刷新。刷新需调用 `data/fetch_data.py` 的 `run_update(codes=...)`，会全量覆盖对应 ETF 缓存（431只约几分钟），执行前先与用户确认
 
 ## 交易限制
 
