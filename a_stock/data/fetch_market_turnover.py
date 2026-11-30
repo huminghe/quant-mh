@@ -65,12 +65,18 @@ def main():
     print(f"股票型ETF（含已退市）共 {len(meta)} 只，已保存 {UNIVERSE_META_PATH}")
 
     print("获取交易日历...")
-    cal = pro.trade_cal(exchange="SSE", start_date=START_DATE, end_date=END_DATE, is_open="1")
+    # 已有缓存时只增量补缓存最后一天之后的交易日（成交额不涉及复权，可以安全追加）
+    old = pd.read_parquet(OUT_PATH) if OUT_PATH.exists() else None
+    start = START_DATE if old is None else (old["trade_date"].max() + pd.Timedelta(days=1)).strftime("%Y%m%d")
+    cal = pro.trade_cal(exchange="SSE", start_date=start, end_date=END_DATE, is_open="1")
     trade_dates = sorted(cal["cal_date"].tolist())
-    print(f"交易日共 {len(trade_dates)} 个，开始拉取全市场成交额（预计15-20分钟）...")
+    print(f"交易日共 {len(trade_dates)} 个（自 {start} 起），开始拉取全市场成交额...")
 
     turnover = fetch_all_turnover(pro, trade_dates)
-    turnover["trade_date"] = pd.to_datetime(turnover["trade_date"])
+    if not turnover.empty:
+        turnover["trade_date"] = pd.to_datetime(turnover["trade_date"])
+    if old is not None:
+        turnover = pd.concat([old, turnover], ignore_index=True)
     turnover.to_parquet(OUT_PATH, index=False)
     print(f"完成，共 {len(turnover)} 行，已保存 {OUT_PATH}")
 

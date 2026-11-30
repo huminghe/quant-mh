@@ -8,7 +8,10 @@
 431+flow：etf_all_candidates.parquet 431只候选池 + flow信号连续打折
 （day_scores *= (0.5 + boost)，boost=1-rank(pct=True)，与signal_today.py一致）
 基准：510300.SH 沪深300ETF
-T+1建仓，佣金万1+滑点万2双边，Top3等权、月度调仓。
+T+1建仓，佣金万1+滑点每边万2，Top3等权、月度调仓。
+
+2026-11-30（roadmap第1步）：得分按逐月point-in-time候选名单掩码，flow改读
+本地份额缓存，定义见 etf_rotation_pit_flow.py。
 """
 
 import sys
@@ -21,12 +24,17 @@ import pandas as pd
 warnings.filterwarnings("ignore")
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent / "data"))
-from fetch_data import load_close_matrix, init_pro  # noqa: E402
+from fetch_data import load_close_matrix  # noqa: E402
+from fetch_fund_share import load_share_matrix  # noqa: E402
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent / "archive"))
-from etf_rotation_v17_new_signal_ic import fetch_fund_share_all  # noqa: E402
 from etf_rotation_v18_signal_ablation import (  # noqa: E402
     calc_risk_adj_momentum, run_backtest, calc_stats, get_rebalance_dates,
+)
+
+sys.path.insert(0, str(pathlib.Path(__file__).parent))
+from etf_rotation_pit_flow import (  # noqa: E402
+    load_pit_universe, mask_scores_by_pit_universe, build_flow_boost,
 )
 
 DATA_DIR = pathlib.Path(__file__).parent.parent / "data"
@@ -49,26 +57,9 @@ def build_431_flow_scores():
     scores = calc_risk_adj_momentum(close)[valid_codes]
     rebal_dates = get_rebalance_dates(close.index)
 
-    print("拉取431池ETF份额数据（flow信号）...")
-    pro = init_pro()
-    share_matrix = fetch_fund_share_all(pro, valid_codes, start_date=FULL_START.replace("-", ""))
-    monthly_share = share_matrix.resample("ME").last() if not share_matrix.empty else pd.DataFrame()
-    flow_1m = monthly_share.pct_change() if not monthly_share.empty else pd.DataFrame()
-
-    boost_rows = {}
-    for d in rebal_dates:
-        if flow_1m.empty:
-            continue
-        idx = flow_1m.index[flow_1m.index <= d]
-        if len(idx) == 0:
-            continue
-        flow_d = flow_1m.loc[idx[-1]].dropna()
-        if len(flow_d) < 5:
-            continue
-        r = flow_d.rank(pct=True)
-        boost_rows[d] = 1 - r
-    boost_signal = pd.DataFrame(boost_rows).T
-    boost_signal.index = pd.to_datetime(boost_signal.index)
+    pit_universe = load_pit_universe()
+    scores = mask_scores_by_pit_universe(scores, pit_universe)
+    boost_signal = build_flow_boost(load_share_matrix(), rebal_dates, pit_universe)
 
     return close, scores, rebal_dates, boost_signal
 

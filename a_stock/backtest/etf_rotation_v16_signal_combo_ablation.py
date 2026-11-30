@@ -140,6 +140,8 @@ def run_backtest(close: pd.DataFrame, scores: pd.DataFrame, rebal_dates: list,
                   boost_signal: pd.DataFrame = None, boost_mode: str = "none",
                   soft_factor: float = 0.5, threshold: float = 0.7,
                   top_n: int = TOP_N, init_cash: float = INIT_CASH) -> pd.Series:
+    # 估值与清仓用前值填充的价格：持仓标的当天缺价时沿用最后有效价，不按 0 计价
+    val_close = close.ffill()
     cash = init_cash
     holdings = {}
     nav_series = pd.Series(index=close.index, dtype=float)
@@ -148,8 +150,8 @@ def run_backtest(close: pd.DataFrame, scores: pd.DataFrame, rebal_dates: list,
     for date in close.index:
         port_value = cash
         for code, shares in holdings.items():
-            if code in close.columns and not pd.isna(close.loc[date, code]):
-                port_value += shares * close.loc[date, code]
+            if code in val_close.columns and not pd.isna(val_close.loc[date, code]):
+                port_value += shares * val_close.loc[date, code]
         nav_series[date] = port_value
 
         if date not in rebal_set:
@@ -174,7 +176,7 @@ def run_backtest(close: pd.DataFrame, scores: pd.DataFrame, rebal_dates: list,
 
         for code in list(holdings.keys()):
             if code not in target_codes:
-                price = close.loc[date, code] if code in close.columns else None
+                price = val_close.loc[date, code] if code in val_close.columns else None
                 if price is not None and not pd.isna(price):
                     cash += holdings[code] * price * (1 - SLIPPAGE / 2) * (1 - COMMISSION)
                 del holdings[code]

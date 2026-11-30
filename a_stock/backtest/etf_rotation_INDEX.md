@@ -14,6 +14,9 @@
 | `etf_rotation_v24_top100_liquidity.py` | 标的池 + Top100 流动性上限变体 |
 | `etf_rotation_v25_universe_ensemble_backtest.py` | 标的池 × 信号增强交叉验证 |
 | `etf_rotation_v26_sw_stratified_universe.py` | 申万行业分层候选池方案 |
+| `etf_rotation_pit_flow.py` | PIT 候选名单与 flow boost 的统一定义，被 v38/v45/`hedge_beta_test.py`/`etf_rotation_431flow_2026_ytd.py`/`signal_today.py` 依赖 |
+| `etf_rotation_v45_foundation_rerun.py` | 地基修复后统一口径重跑（基线/flow/cap=1 三组对比，块 bootstrap、DSR） |
+| `tests/test_run_backtest_missing_price.py` | `run_backtest` 缺价伪影回归测试 |
 
 ## 已归档脚本（`a_stock/backtest/archive/`，33 个，一次性诊断/已有定论，无外部 import）
 

@@ -18,12 +18,10 @@ alpha"，但这个判断本身从未用数据验证，只是逻辑推断。本�
 4. 动态对冲净收益 = 组合收益 - beta * 期货收益（做空期货对冲多头beta
    暴露），按trading-standards.md做样本内外（80/20）拆分对比
 
-已知局限：flow信号依赖的 fund_share 接口单次调用2000条截断、未做offset
-分页，实测最早只能拉到2018-07-30，意味着2016-2018年全历史窗口里flow部分
-实质退化为无效（boost=NaN，连续打折公式下相当于中性值1.0），这段时期的
-现货腿净值序列本质是纯动量信号，不是完整的"431+flow"配置。不影响beta
-验证的核心结论（beta本身是价格序列的性质，与flow信号是否生效无关），
-但样本早期的"431+flow"命名在严格意义上不准确，特此说明。
+2026-11-30（roadmap第1步）：现货腿改为PIT口径——得分按逐月point-in-time
+候选名单掩码，flow改读本地份额缓存（data/fetch_fund_share.py 分段拉取，
+不再有接口截断导致的2018年前flow失效与起点漂移），定义见
+etf_rotation_pit_flow.py。
 """
 
 import sys
@@ -36,12 +34,17 @@ import pandas as pd
 warnings.filterwarnings("ignore")
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent / "data"))
-from fetch_data import load_close_matrix, init_pro  # noqa: E402
+from fetch_data import load_close_matrix  # noqa: E402
+from fetch_fund_share import load_share_matrix  # noqa: E402
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent / "archive"))
-from etf_rotation_v17_new_signal_ic import fetch_fund_share_all  # noqa: E402
 from etf_rotation_v18_signal_ablation import (  # noqa: E402
     calc_risk_adj_momentum, run_backtest, calc_stats, get_rebalance_dates,
+)
+
+sys.path.insert(0, str(pathlib.Path(__file__).parent))
+from etf_rotation_pit_flow import (  # noqa: E402
+    load_pit_universe, mask_scores_by_pit_universe, build_flow_boost,
 )
 
 DATA_DIR = pathlib.Path(__file__).parent.parent / "data"
@@ -65,29 +68,10 @@ def build_431_flow_nav():
     scores = calc_risk_adj_momentum(close)[valid_codes]
     rebal_dates = get_rebalance_dates(close.index)
 
-    print("拉取431池ETF份额数据（flow信号）...")
-    pro = init_pro()
-    share_matrix = fetch_fund_share_all(pro, valid_codes, start_date=FULL_START.replace("-", ""))
-    monthly_share = share_matrix.resample("ME").last() if not share_matrix.empty else pd.DataFrame()
-    flow_1m = monthly_share.pct_change() if not monthly_share.empty else pd.DataFrame()
-    if not flow_1m.empty:
-        print(f"  flow信号覆盖区间：{flow_1m.index.min().date()} ~ {flow_1m.index.max().date()}"
-              f"（早于此区间的调仓无flow boost，退化为纯动量）")
-
-    boost_rows = {}
-    for d in rebal_dates:
-        if flow_1m.empty:
-            continue
-        idx = flow_1m.index[flow_1m.index <= d]
-        if len(idx) == 0:
-            continue
-        flow_d = flow_1m.loc[idx[-1]].dropna()
-        if len(flow_d) < 5:
-            continue
-        r = flow_d.rank(pct=True)
-        boost_rows[d] = 1 - r
-    boost_signal = pd.DataFrame(boost_rows).T
-    boost_signal.index = pd.to_datetime(boost_signal.index)
+    pit_universe = load_pit_universe()
+    scores = mask_scores_by_pit_universe(scores, pit_universe)
+    boost_signal = build_flow_boost(load_share_matrix(), rebal_dates, pit_universe)
+    print(f"  flow信号覆盖调仓日：{boost_signal.index.min().date()} ~ {boost_signal.index.max().date()}")
 
     nav = run_backtest(close, scores, rebal_dates, boost_signal=boost_signal, boost_mode="continuous")
     return nav

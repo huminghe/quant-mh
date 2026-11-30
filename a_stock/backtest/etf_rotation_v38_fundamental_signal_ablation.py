@@ -32,7 +32,7 @@ import pandas as pd
 warnings.filterwarnings("ignore")
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent / "data"))
-from fetch_data import init_pro  # noqa: E402
+from fetch_fund_share import load_share_matrix  # noqa: E402
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 from etf_rotation import calc_all_scores, get_rebalance_dates, MOMENTUM_WINDOW, TOP_N  # noqa: E402
@@ -47,9 +47,14 @@ from etf_rotation_v37_industry_fundamental_ic import (  # noqa: E402
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent / "archive"))
 from etf_rotation_v17_new_signal_ic import (  # noqa: E402
-    calc_risk_adj_momentum, calc_crowding, fetch_fund_share_all,
+    calc_risk_adj_momentum, calc_crowding,
 )
 from etf_rotation_v18_signal_ablation import run_backtest, calc_stats, roll_sharpe  # noqa: E402
+
+sys.path.insert(0, str(pathlib.Path(__file__).parent))
+from etf_rotation_pit_flow import (  # noqa: E402
+    load_pit_universe, mask_scores_by_pit_universe, pit_codes_asof, flow_boost_asof,
+)
 
 DATA_DIR = pathlib.Path(__file__).parent.parent / "data"
 EXPOSURE_FILE = DATA_DIR / "etf_all_candidates.parquet"
@@ -70,6 +75,9 @@ def main():
     print("计算动量得分（基线）...")
     scores = calc_risk_adj_momentum(close_full)[valid_codes]
     scores = scores[scores.index >= START_DATE]
+    # 2026-11-30（roadmap第1步）：得分按逐月point-in-time候选名单掩码，各信号也只在当期PIT名单内排名
+    pit_universe = load_pit_universe()
+    scores = mask_scores_by_pit_universe(scores, pit_universe)
     rebal_dates = [d for d in get_rebalance_dates(close.index) if d >= pd.Timestamp(START_DATE)]
 
     print("计算拥挤度信号...")
@@ -81,11 +89,8 @@ def main():
     amount = amount[amount.index >= START_DATE]
     vol_ratio = amount.rolling(5).mean() / amount.rolling(20).mean().replace(0, np.nan)
 
-    print("拉取ETF份额数据（资金流信号）...")
-    pro = init_pro()
-    share_matrix = fetch_fund_share_all(pro, valid_codes, start_date=START_DATE.replace("-", ""))
-    monthly_share = share_matrix.resample("ME").last() if not share_matrix.empty else pd.DataFrame()
-    flow_1m = monthly_share.pct_change() if not monthly_share.empty else pd.DataFrame()
+    print("读取ETF份额缓存（资金流信号）...")
+    share_matrix = load_share_matrix()
 
     print("构建现金流质量(OCF/NI)行业景气度信号（v37已验证通过初筛）...")
     etf_industry_map = get_etf_industry_map()
@@ -106,11 +111,10 @@ def main():
     for d in rebal_dates:
         crowd_d = crowding.loc[d] if d in crowding.index else pd.Series(dtype=float)
         volr_d = vol_ratio.loc[d] if d in vol_ratio.index else pd.Series(dtype=float)
-        flow_d = pd.Series(dtype=float)
-        if not flow_1m.empty:
-            idx = flow_1m.index[flow_1m.index <= d]
-            if len(idx) > 0:
-                flow_d = flow_1m.loc[idx[-1]]
+        pit_codes = pit_codes_asof(pit_universe, d)
+        flow_rank = flow_boost_asof(share_matrix, d, pit_codes)
+        if not flow_rank.empty:
+            signal_ranks["flow"][d] = flow_rank
         ocf_d = pd.Series(dtype=float)
         if not ocf_etf.empty:
             idx = ocf_etf.index[ocf_etf.index <= d]
@@ -118,8 +122,8 @@ def main():
                 ocf_d = ocf_etf.loc[idx[-1]]
 
         for name, s, invert in [("crowding", crowd_d, True), ("vol_ratio", volr_d, False),
-                                 ("flow", flow_d, True), ("ocf_to_profit", ocf_d, False)]:
-            s = s.dropna()
+                                 ("ocf_to_profit", ocf_d, False)]:
+            s = s[s.index.isin(pit_codes)].dropna()
             if len(s) < 5:
                 continue
             r = s.rank(pct=True)

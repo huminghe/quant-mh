@@ -27,7 +27,7 @@ MOMENTUM_WINDOW  = 25       # OLS动量窗口（交易日）
 TOP_N            = 3        # 持仓只数
 INIT_CASH        = 1_000_000
 COMMISSION       = 0.0001   # 佣金万1（单边），双边合计万2
-SLIPPAGE         = 0.0002   # 滑点万2（双边合计），买卖各万1
+SLIPPAGE         = 0.0004   # 滑点万4（双边合计），买卖各万2，与 trading-standards 一致
 BENCHMARK        = "510300.SH"
 START_DATE       = "2016-01-01"  # 留足动量预热期
 MARKET_FILTER_MA     = 200      # 大盘趋势过滤均线周期（交易日）
@@ -151,6 +151,8 @@ def run_backtest(
         benchmark_ma200 = close[BENCHMARK].rolling(MARKET_FILTER_MA).mean()
     else:
         benchmark_ma200 = None
+    # 估值与清仓用前值填充的价格：持仓标的当天缺价时沿用最后有效价，不按 0 计价
+    val_close = close.ffill()
     cash = init_cash
     entry_high = {}     # {ts_code: float} 持仓最高价（买入后追踪）
     cooling_down = {}   # {ts_code: pd.Timestamp} 被止损标的的解禁日期
@@ -164,8 +166,8 @@ def run_backtest(
         # 计算当日净值
         port_value = cash
         for code, shares in holdings.items():
-            if code in close.columns and not pd.isna(close.loc[date, code]):
-                port_value += shares * close.loc[date, code]
+            if code in val_close.columns and not pd.isna(val_close.loc[date, code]):
+                port_value += shares * val_close.loc[date, code]
         nav_series[date] = port_value
 
         # 追踪止损：每日检查持仓最高点回撤
@@ -203,7 +205,7 @@ def run_backtest(
             if not market_in_trend:
                 # 大盘趋势不满足，清空全部持仓
                 for code in list(holdings.keys()):
-                    price = close.loc[date, code] if code in close.columns else None
+                    price = val_close.loc[date, code] if code in val_close.columns else None
                     if price is not None and not pd.isna(price):
                         sell_price = price * (1 - slippage / 2)
                         proceeds = holdings[code] * sell_price * (1 - commission)
@@ -271,7 +273,7 @@ def run_backtest(
             # 先卖出不在目标中的持仓
             for code in list(holdings.keys()):
                 if code not in target_codes:
-                    price = close.loc[date, code] if code in close.columns else None
+                    price = val_close.loc[date, code] if code in val_close.columns else None
                     if price is not None and not pd.isna(price):
                         trade_value = holdings[code] * price
                         impact = _impact(code, date, trade_value)
