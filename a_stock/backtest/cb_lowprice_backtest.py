@@ -14,7 +14,10 @@
 5. 分段点敏感性检验（Phase 5）：逐季度扫描全部候选样本内外分段点，检验
    Phase 3的"样本外夏普腰斩"判定是否只是2022-01-01这一个切点的偶然产物
 
-结论：证伪，不接入实盘。完整证据链和数据表格见 a_stock/docs/research_convertible_bond.md
+2026-11-30 订正：原"证伪"结论已撤回——当时公式多乘了 100（实测的是纯低溢价率），
+超额夏普多减了一次 rf，两处已修。本脚本仍有未延迟建仓、退出转债被剔除、成本按估计
+换手、用陈旧价等缺陷，结论以 cb_double_low_v2.py 为准（可执行规格未通过）。
+详见 a_stock/docs/research_convertible_bond.md
 
 信用过滤设计（PIT安全）：
 - ST状态：用 cb_stk_namechange.parquet（tushare namechange历史区间）判断
@@ -66,7 +69,7 @@ ROUND_TRIP_COST = 0.0006  # 可转债：佣金万1双边0.02% + 滑点万2双边
 def load_premium_panel() -> tuple[pd.DataFrame, pd.DataFrame]:
     ph = pd.read_parquet(PREMIUM_FILE)
     ph = ph.dropna(subset=["close", "conv_premium_pct"]).copy()
-    ph["low_score"] = ph["close"] + 100 * ph["conv_premium_pct"]
+    ph["low_score"] = ph["close"] + ph["conv_premium_pct"]  # 溢价率已是百分数，不再乘100
     close_panel = ph.pivot(index="trade_date", columns="ts_code", values="close").sort_index()
     low_panel = ph.pivot(index="trade_date", columns="ts_code", values="low_score").sort_index()
     return close_panel, low_panel
@@ -213,12 +216,13 @@ def compute_monthly_returns(
 
 # ── 绩效统计（复用 factor_multi_backtest_v2.py 的函数定义） ──
 
-def sharpe(ret: pd.Series, freq: int = 12) -> float:
+def sharpe(ret: pd.Series, freq: int = 12, rf: float = RISK_FREE_ANNUAL) -> float:
+    """超额收益序列（strategy - benchmark）传 rf=0：基准已含无风险收益，不能再减一次"""
     if len(ret) < 2:
         return np.nan
     ann = ret.mean() * freq
     std = ret.std() * np.sqrt(freq)
-    return np.nan if std < 1e-8 else (ann - RISK_FREE_ANNUAL) / std
+    return np.nan if std < 1e-8 else (ann - rf) / std
 
 
 def max_drawdown(nav: pd.Series) -> float:
@@ -297,8 +301,8 @@ def split_point_sensitivity(ret_df: pd.DataFrame, label: str) -> pd.DataFrame:
 
         is_sharpe_abs = sharpe(strat[is_mask])
         oos_sharpe_abs = sharpe(strat[oos_mask])
-        is_sharpe_excess = sharpe(excess[is_mask])
-        oos_sharpe_excess = sharpe(excess[oos_mask])
+        is_sharpe_excess = sharpe(excess[is_mask], rf=0.0)
+        oos_sharpe_excess = sharpe(excess[oos_mask], rf=0.0)
 
         ratio_abs = (oos_sharpe_abs / is_sharpe_abs) if is_sharpe_abs and not np.isnan(is_sharpe_abs) and is_sharpe_abs != 0 else np.nan
         ratio_excess = (oos_sharpe_excess / is_sharpe_excess) if is_sharpe_excess and not np.isnan(is_sharpe_excess) and is_sharpe_excess != 0 else np.nan
@@ -327,7 +331,7 @@ def split_point_sensitivity(ret_df: pd.DataFrame, label: str) -> pd.DataFrame:
 ROLLING_WINDOW_MONTHS = 24
 
 
-def _rolling_stats_from_series(ret: pd.Series, label: str) -> pd.DataFrame:
+def _rolling_stats_from_series(ret: pd.Series, label: str, rf: float = RISK_FREE_ANNUAL) -> pd.DataFrame:
     """滚动24个月窗口（每月滑动1次）年化收益/夏普/回撤的通用计算，供绝对收益
     和超额收益两个版本共用（避免重复实现同一段滚动窗口逻辑）"""
     ret = ret.dropna()
@@ -338,7 +342,7 @@ def _rolling_stats_from_series(ret: pd.Series, label: str) -> pd.DataFrame:
         records.append({
             "window_end": window.index[-1],
             "年化收益": annual_return(nav),
-            "年化夏普(rf=2%)": sharpe(window),
+            "年化夏普(rf=2%)": sharpe(window, rf=rf),
             "最大回撤": max_drawdown(nav),
         })
     df = pd.DataFrame(records).set_index("window_end")
@@ -372,7 +376,7 @@ def rolling_window_excess_stats(ret_df: pd.DataFrame, label: str) -> pd.DataFram
     双低因子的选股能力（alpha）本身是否稳健。benchmark是全池被动持有的
     对照组毛收益，不需要额外扣策略专属换手成本，直接相减即可"""
     excess = (ret_df["strategy"] - ret_df["benchmark"]).rename("strategy")
-    return _rolling_stats_from_series(excess, label)
+    return _rolling_stats_from_series(excess, label, rf=0.0)  # 超额夏普不再减rf
 
 
 # ── 主流程 ────────────────────────────────────────────────

@@ -1,7 +1,7 @@
 """
 可转债双低因子截面IC验证（Phase 1）
 
-用于验证"双低值=转债价格+100×转股溢价率(%)"这一经典因子在2022年可转债
+用于验证"双低值=转债价格+转股溢价率(%)"这一经典因子在2022年可转债
 交易新规前后是否仍然有效。详见 a_stock/docs/research_convertible_bond.md。
 
 数据来源：akshare bond_zh_cov_value_analysis 逐日历史序列
@@ -11,7 +11,7 @@
 （可转债本身不是指数成分概念，用全市场存续池）。
 
 方法：
-- 双低值 = close + 100 * conv_premium_pct，月末截面，Top 20%（双低值越小
+- 双低值 = close + conv_premium_pct（溢价率字段本身已是百分数），月末截面，Top 20%（双低值越小
   越优先）等权分组，T+1建仓（下月首个交易日）
 - 月度收益 = 分组内个券月度收益率等权平均（转债无需复权，票面100元发行，
   无分红拆股事件）
@@ -53,7 +53,7 @@ def load_premium_panel() -> tuple[pd.DataFrame, pd.DataFrame]:
     """返回 (close_panel, low_score_panel)，宽格式，index=trade_date，columns=ts_code"""
     ph = pd.read_parquet(PREMIUM_FILE)
     ph = ph.dropna(subset=["close", "conv_premium_pct"]).copy()
-    ph["low_score"] = ph["close"] + 100 * ph["conv_premium_pct"]
+    ph["low_score"] = ph["close"] + ph["conv_premium_pct"]  # 溢价率已是百分数，不再乘100
 
     close_panel = ph.pivot(index="trade_date", columns="ts_code", values="close").sort_index()
     low_panel = ph.pivot(index="trade_date", columns="ts_code", values="low_score").sort_index()
