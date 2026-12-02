@@ -50,6 +50,8 @@ INDEX_REGISTRY = {
     "hs500": {"index_code": "000905.SH", "members_file": DATA_DIR / "hs500_members.parquet", "start_date": "20150101"},
     "kc50":  {"index_code": "000688.SH", "members_file": DATA_DIR / "kc50_members.parquet", "start_date": "20191230"},  # 科创50发布于2019-12-30
     "cyb":   {"index_code": "399006.SZ", "members_file": DATA_DIR / "cyb_members.parquet", "start_date": "20150101"},
+    # 中证1000：roadmap 第 4 步因子线有界检验用（2026-12）
+    "zz1000": {"index_code": "000852.SH", "members_file": DATA_DIR / "zz1000_members.parquet", "start_date": "20150101"},
 }
 
 
